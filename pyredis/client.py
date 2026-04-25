@@ -1,12 +1,13 @@
 
-from .commands import HashCommand, StringCommand, ListCommand
+from .commands import HashCommand, RedisCommand
 from .connection import Connection
 
 
 class Redis:
     def __init__(self):
         self.conn = Connection()
-        self.str = StringCommand(conn=self.conn)
+        self.redis = RedisCommand(conn=self.conn)
         self.hash = HashCommand(conn=self.conn)
+        self.redis.ping()
  
         

@@ -1,28 +1,40 @@
 
 from abc import ABC
 from .connection import Connection
+from .errors import RedisProtocolError
 
 
 class Command(ABC):
     def __init__(self, conn: Connection):
         self._conn = conn
 
-    def execute_command(self, cmd_list: list[str | bytes], expected_return_types: tuple):
+    def execute_command(self, cmd_list: list[str], expected_return_types: tuple):
         response = self._conn.make_request(cmd_list)
         if not isinstance(response, expected_return_types):
-            raise ValueError(response)
+            raise RedisProtocolError(
+                message=(
+                    f"Unexpected response type for command '{cmd_list[0]}': "
+                    f"expected {expected_return_types}, got {type(response)}"
+                )
+            )
         return response
-    
 
-class StringCommand(Command):
+
+class RedisCommand(Command):
+    def ping(self, value: str | None = None) -> str:
+        parts = ['PING']
+        if value:
+            parts.append(value)
+        return self.execute_command(parts, (str,))            
+
     def set(self, key: str, value: str) -> bool:
         parts = ['SET', key, value]
         response = self.execute_command(parts, (str,))
         return response == 'OK'
     
-    def get(self, key: str) -> str:
+    def get(self, key: str) -> str | None:
         parts = ['GET', key]
-        return self.execute_command(parts, (str,))
+        return self.execute_command(parts, (str, type(None)))
 
 
 class HashCommand(Command):
@@ -43,7 +55,3 @@ class HashCommand(Command):
         response = self.execute_command(parts, (list,))
         return {response[i] : response[i+1] for i in range(0, len(response), 2)}
         
-
-class ListCommand(Command):
-    def lpush(self, list: str, value: str):
-        pass

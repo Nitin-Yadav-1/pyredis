@@ -1,5 +1,11 @@
-
 import socket
+
+from .errors import (
+    RedisConnectionError, 
+    RedisProtocolError, 
+    RedisCommandError, 
+    RedisWrongTypeError
+)
 
 
 class Connection:
@@ -10,6 +16,22 @@ class Connection:
         self._sock.connect((self._host, self._port))
         self._buffer: bytearray = bytearray()
 
+    def close(self):
+        self._sock.close()
+    
+    def make_request(self, command_list: list[str]):
+        if not isinstance(command_list, list):
+            raise TypeError(f'Invalid object for RESP2 encoding, expected {type(list)} got {type(command_list)}')
+        if len(command_list) == 0:
+            raise ValueError(f'Command list should not be empty')
+        
+        try:
+            self._sock.sendall(self._encode(command_list))
+            return self._parse_response()
+        except OSError:
+            self.close()
+            raise RedisConnectionError("Connection Closed") from None
+    
     def _recv_till_crlf(self) -> bytes:
         while True:
             parts = self._buffer.split(b'\r\n', 1)
@@ -19,7 +41,8 @@ class Connection:
         
             chunk = self._sock.recv(1024)
             if not chunk:
-                raise ValueError("Connection closed")
+                self.close()
+                raise RedisConnectionError("Connection Closed")
             self._buffer += chunk
 
     def _recv_exact(self, size: int) -> bytes:
@@ -38,25 +61,25 @@ class Connection:
             
             chunk = self._sock.recv(1024)
             if not chunk:
-                raise ValueError("Connection closed")
+                self.close()
+                raise RedisConnectionError("Connection Closed")
             self._buffer += chunk
 
-    def make_request(self, command_list: list[str | bytes]):
-        self._sock.sendall(self._encode(command_list))
-        return self._parse_response()
-    
+    def _raise_command_error(self, error: str):
+        if error.startswith('WRONGTYPE'):
+            raise RedisWrongTypeError(error)
+        else:
+            raise RedisCommandError(error)
+
     def _parse_response(self) -> str | int | list | None:
         data = self._recv_till_crlf()
-        if not data:
-            raise ValueError("RESP protocol error from redis server. Check if connection settings actually points to a redis server")
-        
         resp_type = data[0:1]
 
         if resp_type == b'+':
             return data[1:].decode()
         
         elif resp_type == b'-':
-            return data[1:].decode()
+            self._raise_command_error(data[1:].decode())
         
         elif resp_type == b':':
             return int(data[1:].decode())
@@ -78,19 +101,24 @@ class Connection:
                 data.append(self._parse_response())
             return data
         else:
-            raise ValueError(f"Invalid response type from redis server : {resp_type}")
+            self.close()
+            raise RedisProtocolError(
+                message=(
+                    f"Unknown RESP type byte received from redis server : {resp_type!r} - "
+                    f"are you connected to a redis server? Got : {data[:64]!r} ..."
+                ),
+                raw_data=data
+            )
     
-    def _encode(self, command_list: list[str | bytes]) -> bytes:
+    def _encode(self, command_list: list[str]) -> bytes:
         byte_parts = []
 
         for obj in command_list:
             if isinstance(obj, str):
                 encoded = obj.encode()
                 byte_parts.append(b'$' + str(len(encoded)).encode() + b'\r\n' + encoded + b'\r\n')
-            elif isinstance(obj, bytes):
-                byte_parts.append(b'$' + str(len(obj)).encode() + b'\r\n' + obj + b'\r\n')
             else:
-                raise ValueError('Invalid object for RESP2 encoding')
+                raise TypeError(f'Invalid object for RESP2 encoding, expected {type(str)}, got {type(obj)}')
         
         return b'*' + str(len(byte_parts)).encode() + b'\r\n' + b''.join(byte_parts)
 
