@@ -47,16 +47,35 @@ class RedisCommand(Command):
 
 
 class HashCommand(Command):
-    def hset(self, hash: str, key: str, value: str) -> int:
-        parts = ['HSET', hash, key, value]
+    def hset(
+            self, 
+            hash: str, 
+            key: str | None = None, 
+            value: str | None = None, 
+            mapping: dict[str, str] | None = None
+        ) -> int:
+        if (key is None) != (value is None):
+            raise ValueError("key and value must both be provided together")
+
+        if key is None and not mapping:
+            raise ValueError("Either key-value pair or mapping is required")
+
+        parts = ['HSET', hash]
+        if key:
+            parts.extend((key, value))
+        if mapping:
+            for item in mapping.items():
+                parts.extend(item)
         return self.execute_command(parts, (int,))
 
     def hget(self, hash: str, key: str) -> str | None:
         parts = ['HGET', hash, key]
         return self.execute_command(parts, (str, type(None)))
     
-    def hdel(self, hash: str, key: str) -> int:
-        parts = ['HDEL', hash, key]
+    def hdel(self, hash: str, *keys: str) -> int:
+        if not keys:
+            raise ValueError('Atleast one key is required')
+        parts = ['HDEL', hash, *keys]
         return self.execute_command(parts, (int,))
 
     def hgetall(self, hash: str) -> dict:
