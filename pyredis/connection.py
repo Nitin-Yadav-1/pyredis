@@ -1,4 +1,6 @@
 import socket
+from typing import Union
+
 
 from .errors import (
     RedisConnectionError, 
@@ -6,6 +8,9 @@ from .errors import (
     RedisCommandError, 
     RedisWrongTypeError
 )
+
+
+RespValue = Union[str, int, None, list["RespValue"]]
 
 
 class Connection:
@@ -45,7 +50,7 @@ class Connection:
     def is_connected(self) -> bool:
         return self._sock is not None
     
-    def make_request(self, command_list: list[str]):
+    def make_request(self, command_list: list[str]) -> RespValue:
         if not isinstance(command_list, list):
             raise TypeError(f'Invalid object for RESP2 encoding, expected {type(list)} got {type(command_list)}')
         if len(command_list) == 0:
@@ -97,7 +102,7 @@ class Connection:
         else:
             raise RedisCommandError(error)
 
-    def _parse_response(self) -> str | int | list | None:
+    def _parse_response(self) -> RespValue:
         data = self._recv_till_crlf()
         resp_type = data[0:1]
 
