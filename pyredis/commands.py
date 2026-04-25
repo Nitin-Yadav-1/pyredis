@@ -25,7 +25,16 @@ class RedisCommand(Command):
         parts = ['PING']
         if value:
             parts.append(value)
-        return self.execute_command(parts, (str,))            
+        return self.execute_command(parts, (str,))
+
+    def select(self, db: int) -> bool:
+        if not isinstance(db, int):
+            raise TypeError(f"Expected {type(int)} for db, got {type(db)}")
+        if db < 0 or db > 15:
+            raise ValueError(f"Invalid value for db, expected b/w 0 and 15, both inclusive. Got db={db}")
+        parts = ['SELECT', str(db)]
+        response = self.execute_command(parts, (str,))
+        return response == 'OK'
 
     def set(self, key: str, value: str) -> bool:
         parts = ['SET', key, value]

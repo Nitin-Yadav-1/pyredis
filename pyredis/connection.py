@@ -9,15 +9,41 @@ from .errors import (
 
 
 class Connection:
-    def __init__(self, host: str = 'localhost', port: int = 6379):
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        connect_timeout_secs: float,
+        read_timeout_secs: float,
+    ):
         self._host = host
         self._port = port
-        self._sock = socket.socket(family=socket.AF_INET, type=socket.SOCK_STREAM)
-        self._sock.connect((self._host, self._port))
+        self._connect_timeout_secs: float = connect_timeout_secs
+        self._read_timeout_secs: float = read_timeout_secs
         self._buffer: bytearray = bytearray()
+        self._sock: socket.socket | None = None
+        self.connect()
+
+    def connect(self):
+        if self.is_connected():
+            return
+        
+        try:
+            self._sock = socket.create_connection(
+                (self._host, self._port),
+                timeout=self._connect_timeout_secs
+            )
+            self._sock.settimeout(self._read_timeout_secs)
+        except socket.timeout as e:
+            raise RedisConnectionError(f"Timed out connecting to {self._host}:{self._port}") from e
 
     def close(self):
+        self._buffer.clear()
         self._sock.close()
+        self._sock = None
+
+    def is_connected(self) -> bool:
+        return self._sock is not None
     
     def make_request(self, command_list: list[str]):
         if not isinstance(command_list, list):
