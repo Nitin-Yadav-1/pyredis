@@ -65,3 +65,5 @@ class Redis:
         if db > 0:
             self.core.select(db)
 
+    def close(self):
+        self._conn.close()
