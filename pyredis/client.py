@@ -1,5 +1,5 @@
 from .commands import HashCommand, CoreCommand
-from .connection import Connection
+from .connection import ConnectionPool
 
 
 class Redis:
@@ -43,7 +43,7 @@ class Redis:
         Raises:
             TypeError: If db is not an integer.
             ValueError: If db is outside the range 0-15.
-            ConnectionError: If the server is unreachable or PING fails.
+            RedisConnectionError: If the server is unreachable or PING fails.
         """
         if not isinstance(db, int):
             raise TypeError(f"Expected {type(int)} for db, got {type(db)}")
@@ -52,18 +52,15 @@ class Redis:
                 f"Invalid value for db, expected b/w 0 and 15, both inclusive. Got db={db}"
             )
 
-        self._conn = Connection(
+        self._conn_pool = ConnectionPool(
             host=host,
             port=port,
             connect_timeout_secs=connect_timeout_secs,
             read_timeout_secs=read_timeout_secs
         )
-        self.core = CoreCommand(conn=self._conn)
-        self.hash = HashCommand(conn=self._conn)
+        self.core = CoreCommand(conn_pool=self._conn_pool)
+        self.hash = HashCommand(conn_pool=self._conn_pool)
         self.core.ping()
 
         if db > 0:
             self.core.select(db)
-
-    def close(self):
-        self._conn.close()

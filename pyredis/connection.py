@@ -1,5 +1,8 @@
 import socket
 from typing import Union
+from threading import Condition
+from queue import Queue
+from contextlib import contextmanager
 
 from .errors import (
     RedisConnectionError,
@@ -66,7 +69,7 @@ class Connection:
         Raises:
             RedisConnectionError: If the connection attempt times out.
         """
-        if self.is_connected():
+        if self.is_alive():
             return
 
         try:
@@ -85,13 +88,13 @@ class Connection:
         Close the TCP connection and clear the internal buffer.
 
         Safe to call even if the connection is already closed.
-        After calling this, is_connected() will return False.
+        After calling this, is_alive() will return False.
         """
         self._buffer.clear()
         self._sock.close()
         self._sock = None
 
-    def is_connected(self) -> bool:
+    def is_alive(self) -> bool:
         """
         Check whether the socket connection is currently active.
 
@@ -309,4 +312,85 @@ class Connection:
                 raise TypeError(f'Invalid object for RESP2 encoding, expected {type(str)}, got {type(obj)}')
         
         return b'*' + str(len(byte_parts)).encode() + b'\r\n' + b''.join(byte_parts)
+
+
+
+class ConnectionPool:
+    def __init__(
+            self, 
+            host: str,
+            port: int,
+            connect_timeout_secs: float,
+            read_timeout_secs: float,
+            max_connections: int = 3, 
+            min_connections: int = 0,
+            pool_wait_timeout_secs: int = 30
+        ):
+        if max_connections <= 0:
+            raise ValueError('max_connections should be greater than zero')
+        if min_connections > max_connections:
+            raise ValueError('min_connections should not be greater than max_connections')
+        self._host: str = host
+        self._port: int = port
+        self._connect_timeout_secs: float = connect_timeout_secs
+        self._read_timeout_secs: float = read_timeout_secs
+        self._max_connections: int = max_connections
+        self._min_connections: int = min_connections
+        self._pool_wait_timeout_secs: int = pool_wait_timeout_secs
+        self._used_connections: int = 0
+        self._free_connections: Queue[Connection] = Queue(maxsize=self._max_connections)
+        self._cv: Condition = Condition()
+
+        for _ in range(self._min_connections):
+            self._free_connections.put(Connection(
+                host=self._host, 
+                port=self._port, 
+                connect_timeout_secs=self._connect_timeout_secs, 
+                read_timeout_secs=self._read_timeout_secs
+            ))
+
+    def _make_new_connection(self) -> Connection:
+        return Connection(
+            host=self._host, 
+            port=self._port, 
+            connect_timeout_secs=self._connect_timeout_secs, 
+            read_timeout_secs=self._read_timeout_secs
+        )
+
+    def get_connection(self) -> Connection:
+        with self._cv:
+            while True:
+                if not self._free_connections.empty():
+                    conn = self._free_connections.get()
+                    self._used_connections += 1
+                    return conn
+
+                if self._used_connections < self._max_connections:
+                    conn = self._make_new_connection()
+                    self._used_connections += 1
+                    return conn
+
+                notified = self._cv.wait(timeout=self._pool_wait_timeout_secs)
+                if not notified:
+                    raise RedisConnectionError('Timed out waiting for a free connection')
+                       
+    def put_connection(self, conn: Connection):
+        if not conn.is_alive():
+            try:
+                conn = self._make_new_connection()
+            except RedisConnectionError:
+                conn = None
+        with self._cv:
+            if conn:
+                self._free_connections.put(conn)
+            self._used_connections -= 1
+            self._cv.notify()
+
+    @contextmanager
+    def connection(self):
+        conn = self.get_connection()
+        try:
+            yield conn
+        finally:
+            self.put_connection(conn)
 

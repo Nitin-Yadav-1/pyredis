@@ -1,4 +1,4 @@
-from .connection import Connection
+from .connection import ConnectionPool
 from .errors import RedisProtocolError
 
 
@@ -10,12 +10,12 @@ class Command:
     method for sending commands and validating response types.
     """
 
-    def __init__(self, conn: Connection):
+    def __init__(self, conn_pool: ConnectionPool):
         """
         Args:
             conn: An active Connection instance used to communicate with Redis.
         """
-        self._conn = conn
+        self._conn_pool: ConnectionPool = conn_pool
 
     def execute_command(self, cmd_list: list[str], expected_return_types: tuple):
         """
@@ -33,15 +33,16 @@ class Command:
         Raises:
             RedisProtocolError: If the response type does not match expected_return_types.
         """
-        response = self._conn.make_request(cmd_list)
-        if not isinstance(response, expected_return_types):
-            raise RedisProtocolError(
-                message=(
-                    f"Unexpected response type for command '{cmd_list[0]}': "
-                    f"expected {expected_return_types}, got {type(response)}"
+        with self._conn_pool.connection() as conn:
+            response = conn.make_request(cmd_list)
+            if not isinstance(response, expected_return_types):
+                raise RedisProtocolError(
+                    message=(
+                        f"Unexpected response type for command '{cmd_list[0]}': "
+                        f"expected {expected_return_types}, got {type(response)}"
+                    )
                 )
-            )
-        return response
+            return response
 
 
 class CoreCommand(Command):
